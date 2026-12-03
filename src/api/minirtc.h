@@ -91,7 +91,10 @@ enum MiniRtcSignalStatus {
   /// Signaling transport reported server closure.
   MiniRtcSignalServerClosed,
   /// TLS certificate verification failed.
-  MiniRtcSignalTlsCertError
+  MiniRtcSignalTlsCertError,
+  /// WebSocket 握手返回 HTTP 401，服务器拒绝了访问令牌。
+  /// 自动重连暂停，直到调用 MiniRtcReconnectSignal 或重新 MiniRtcInit。
+  MiniRtcSignalUnauthorized
 };
 
 /// Observed transport path in a network report, not a requested TURN policy.
@@ -605,6 +608,9 @@ typedef struct {
   /// Applies to desktop encoding. MiniRtcParams{} selects LowLoad.
   /// INI mode reads [video encoding] disable_desktop_realtime_rate_control.
   MiniRtcDesktopEncodingMode desktop_encoding_mode;
+  /// 可选的访问令牌，通过信令地址的 token 查询参数发送。
+  /// 留空时保留原地址。令牌不会写入日志。
+  char access_token[128];
 } MiniRtcParams;
 
 /// Parameters updated together by MiniRtcUpdateConnectionParams.

@@ -45,7 +45,8 @@ enum WsStatus {
   WsClosed,
   WsReconnecting,
   WsServerClosed,
-  WsTlsCertError
+  WsTlsCertError,
+  WsUnauthorized
 };
 
 namespace minirtc {
@@ -141,6 +142,7 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
 
   void CleanupPendingThreads();
 
+  int ConnectTransport(const std::string& uri);
   void ScheduleReconnect(bool force);
   void StartReconnectLocked(bool force);
 
@@ -203,6 +205,7 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
 
   std::atomic<WsStatus> ws_status_{WsStatus::WsClosed};
   std::atomic<bool> shutdown_{false};
+  std::atomic<bool> unauthorized_{false};
   std::atomic<int> reconnect_attempts_{0}, retry_floor_seconds_{0};
   std::atomic<int> tls_failure_count_{0};
   std::atomic<uint64_t> reconnect_generation_{0};

@@ -1,6 +1,7 @@
 #include "minirtc_inner.h"
 #include "video_frame_rate.h"
 
+#include <cstring>
 #include <iostream>
 #include <nlohmann/json.hpp>
 
@@ -61,6 +62,8 @@ MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodec(const MiniRtcParams* params,
   } else {
     peer_ptr->pc_params.signal_server_ip = params->signal_server_ip;
     peer_ptr->pc_params.signal_server_port = params->signal_server_port;
+    std::memcpy(peer_ptr->pc_params.access_token, params->access_token,
+                sizeof(params->access_token));
     peer_ptr->pc_params.hardware_acceleration = params->hardware_acceleration;
     peer_ptr->pc_params.native_video_output = params->native_video_output;
     peer_ptr->pc_params.video_codec = codec;

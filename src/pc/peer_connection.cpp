@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <array>
+#include <cstring>
 #include <exception>
 #include <regex>
 
@@ -65,6 +66,8 @@ const char* SignalStatusToString(MiniRtcSignalStatus status) {
       return "server_closed";
     case MiniRtcSignalStatus::MiniRtcSignalTlsCertError:
       return "tls_cert_error";
+    case MiniRtcSignalStatus::MiniRtcSignalUnauthorized:
+      return "unauthorized";
     default:
       return "unknown";
   }
@@ -200,6 +203,7 @@ int PeerConnection::Init(PeerConnectionParams params) {
 
   StartingBitrates starting_bitrates;
   bool disable_receiver_padding_probing = false;
+  access_token_.clear();
   if (params.use_cfg_file) {
     INIReader reader(params.cfg_path);
     const StartingBitrates defaults;
@@ -279,6 +283,8 @@ int PeerConnection::Init(PeerConnectionParams params) {
         params.video_degradation_preference);
 
     cfg_signal_server_port_ = std::to_string(signal_server_port_);
+    access_token_.assign(params.access_token,
+                         strnlen(params.access_token, sizeof(params.access_token)));
   }
 
   const auto address = ParseSignalServerAddress(cfg_signal_server_ip_);
@@ -291,7 +297,7 @@ int PeerConnection::Init(PeerConnectionParams params) {
     LOG_ERROR("Invalid signaling server port");
     return -1;
   }
-  uri_ = address->Url(signal_server_port_);
+  uri_ = WithAccessToken(address->Url(signal_server_port_), access_token_);
 
   legacy_turn_config_.reset();
   per_connection_ice_config_ = false;
@@ -313,8 +319,8 @@ int PeerConnection::Init(PeerConnectionParams params) {
 
   LOG_INFO("Read config success, use configure file [{}]", params.use_cfg_file);
 
-  LOG_DEBUG("Signal server ip [{}] port [{}]", cfg_signal_server_ip_,
-            cfg_signal_server_port_);
+  LOG_DEBUG("Signal server host [{}] port [{}]", address->host,
+            signal_server_port_);
 
   LOG_INFO("Hardware accelerated codec [{}]",
            hardware_acceleration_ ? "ON" : "OFF");
@@ -431,6 +437,12 @@ int PeerConnection::Init(PeerConnectionParams params) {
       ClearPeerConnections("signal TLS certificate error");
       on_signal_status_(MiniRtcSignalStatus::MiniRtcSignalTlsCertError, user_id_.data(),
                         user_id_.size(), user_data_);
+    } else if (WsStatus::WsUnauthorized == ws_status) {
+      ws_status_ = WsStatus::WsUnauthorized;
+      SetSignalStatus(MiniRtcSignalStatus::MiniRtcSignalUnauthorized);
+      ClearPeerConnections("signal access token rejected");
+      on_signal_status_(MiniRtcSignalStatus::MiniRtcSignalUnauthorized,
+                        user_id_.data(), user_id_.size(), user_data_);
     }
   };
 

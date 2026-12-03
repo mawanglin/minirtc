@@ -86,6 +86,7 @@ typedef struct {
   int relay_start_bitrate_bps;
   bool disable_receiver_padding_probing;
   MiniRtcDesktopEncodingMode desktop_encoding_mode;
+  char access_token[sizeof(MiniRtcParams::access_token)];
 } PeerConnectionParams;
 
 class PeerConnection {
@@ -204,6 +205,7 @@ class PeerConnection {
 
  private:
   std::string uri_ = "";
+  std::string access_token_;
   std::string cfg_signal_server_ip_;
   std::string cfg_signal_server_port_;
   std::optional<IceServerConfiguration> legacy_turn_config_;

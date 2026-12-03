@@ -275,7 +275,15 @@ void WsClient::ScheduleReconnect(bool force) {
     return;
   }
   if (force) {
+    const bool was_unauthorized = unauthorized_.exchange(false);
     reconnect_attempts_ = 0;
+    if (was_unauthorized && reconnect_phase_ == ReconnectPhase::Connecting) {
+      // 401 可能先于重连线程完成建连分派，此时由该线程安排手动重试。
+      retry_requested_ = true;
+      reconnect_now_ = true;
+    }
+  } else if (unauthorized_) {
+    return;
   }
 
   if (reconnect_phase_ != ReconnectPhase::Idle) {
@@ -292,6 +300,7 @@ void WsClient::ScheduleReconnect(bool force) {
 }
 
 void WsClient::StartReconnectLocked(bool force) {
+  if (unauthorized_) return;
   const int retry_floor = retry_floor_seconds_.exchange(0);
   int delay_seconds = 0;
   if (!force) {
@@ -341,7 +350,7 @@ void WsClient::StartReconnectLocked(bool force) {
     if (auto self = weak_self.lock()) {
       // Keep certificate failures visible during backoff instead of immediately
       // replacing the actionable error with a generic reconnecting status.
-      if (self->GetStatus() != WsTlsCertError) {
+      if (!self->unauthorized_ && self->GetStatus() != WsTlsCertError) {
         self->SetStatus(WsReconnecting);
       }
       {
@@ -350,13 +359,14 @@ void WsClient::StartReconnectLocked(bool force) {
         self->reconnect_cv_.wait_for(
             lock, delay,
             [&self, current_generation]() {
-              return self->shutdown_.load() || self->reconnect_now_ ||
+              return self->shutdown_.load() || self->unauthorized_ ||
+                     self->reconnect_now_ ||
                      self->reconnect_generation_.load() != current_generation;
             });
         self->reconnect_now_ = false;
 
-        // Generation changed or shutdown started; cancel this attempt.
-        if (self->shutdown_ ||
+        // 取消已失效、已关闭或被服务器拒绝的重连。
+        if (self->shutdown_ || self->unauthorized_ ||
             self->reconnect_generation_.load() != current_generation) {
           self->reconnect_phase_ = ReconnectPhase::Idle;
           return;
@@ -384,7 +394,7 @@ void WsClient::StartReconnectLocked(bool force) {
       std::lock_guard<std::mutex> lock(self->reconnect_mtx_);
       self->reconnect_phase_ = ReconnectPhase::Idle;
       if (!self->shutdown_ && (result != 0 || self->retry_requested_)) {
-        self->StartReconnectLocked(false);
+        self->StartReconnectLocked(self->reconnect_now_);
       }
     }
   });
@@ -399,8 +409,8 @@ void WsClient::StartReconnectLocked(bool force) {
 }
 
 void WsClient::RegisterHandlers() {
-  m_endpoint_->set_error_channels(websocketpp::log::elevel::none);
-  m_endpoint_->set_access_channels(websocketpp::log::alevel::none);
+  m_endpoint_->clear_error_channels(websocketpp::log::elevel::all);
+  m_endpoint_->clear_access_channels(websocketpp::log::alevel::all);
 
   std::weak_ptr<WsClient> weak_self = shared_from_this();
   m_endpoint_->set_tls_init_handler(
@@ -454,6 +464,11 @@ void WsClient::RegisterHandlers() {
 }
 
 int WsClient::Connect(const std::string& uri) {
+  unauthorized_ = false;
+  return ConnectTransport(uri);
+}
+
+int WsClient::ConnectTransport(const std::string& uri) {
   if (shutdown_) {
     return -1;
   }
@@ -461,6 +476,7 @@ int WsClient::Connect(const std::string& uri) {
   LOG_INFO("Connecting WebSocket");
 
   StopThreads();
+  if (unauthorized_) return -1;
   uri_ = uri;
 
   StartCallbacks();
@@ -545,7 +561,7 @@ int WsClient::Connect(const std::string& uri) {
 }
 
 int WsClient::ReConnect() {
-  if (shutdown_) {
+  if (shutdown_ || unauthorized_) {
     return -1;
   }
 
@@ -567,16 +583,17 @@ int WsClient::ReConnect() {
     }
   }
 
-  return Connect(uri_);
+  return ConnectTransport(uri_);
 }
 
 void WsClient::RetryAfter(int seconds) {
+  if (unauthorized_) return;
   retry_floor_seconds_ = std::clamp(seconds, 1, 900);
   AsyncReConnect();
 }
 
 void WsClient::AsyncReConnect() {
-  if (shutdown_) {
+  if (shutdown_ || unauthorized_) {
     return;
   }
 
@@ -680,6 +697,7 @@ void WsClient::UseServerHeartbeat(int seconds) {
 }
 
 void WsClient::VerifyConnection() {
+  if (unauthorized_) return;
   std::lock_guard lock(ping_mtx_);
   if (pending_ping_payload_.empty()) verify_requested_ = true;
   cond_var_.notify_all();
@@ -785,7 +803,7 @@ void WsClient::PingLoop(websocketpp::connection_hdl hdl, asio::ip::tcp::endpoint
   pending_ping_payload_.clear();
   const bool connection_lost = running_.exchange(false);
   lock.unlock();
-  if (connection_lost && !shutdown_) AsyncReConnect();
+  if (connection_lost && !shutdown_ && !unauthorized_) AsyncReConnect();
 }
 
 ssl_context_ptr WsClient::OnTlsInit(websocketpp::connection_hdl) {
@@ -878,6 +896,19 @@ void WsClient::OnFail(client* c, websocketpp::connection_hdl hdl) {
   if (const auto diagnostics = GetTransport().diagnostics)
     diagnostics->Event("websocket_failed", ec);
 #endif
+
+  if (con &&
+      con->get_response_code() == websocketpp::http::status_code::unauthorized) {
+    LOG_WARN("Signaling server rejected the access token (HTTP 401); "
+             "automatic reconnect stopped");
+    {
+      std::lock_guard lock(reconnect_mtx_);
+      unauthorized_ = true;
+    }
+    reconnect_cv_.notify_all();
+    SetStatus(WsUnauthorized);
+    return;
+  }
 
   const bool certificate_failed = tls_failure_count_.load() > 0;
   // WebSocket++ may overwrite this during shutdown. Debug builds preserve the

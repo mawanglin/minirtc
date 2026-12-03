@@ -28,6 +28,41 @@ struct SignalServerAddress {
   }
 };
 
+// 把访问令牌放进 query 的 token 参数：替换已有的 token，其余参数保持原顺序。
+// token 为空时原样返回。url 来自 SignalServerAddress::Url()，不含 #fragment。
+inline std::string WithAccessToken(const std::string& url, const std::string& token) {
+  if (token.empty()) return url;
+  std::string encoded;
+  static const char* hex = "0123456789ABCDEF";
+  for (unsigned char c : token) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+        c == '-' || c == '_' || c == '.' || c == '~') {
+      encoded.push_back(static_cast<char>(c));
+    } else {
+      encoded.push_back('%'); encoded.push_back(hex[c >> 4]); encoded.push_back(hex[c & 15]);
+    }
+  }
+  const auto scheme_end = url.find("://");
+  const auto path_start = url.find('/', scheme_end == std::string::npos ? 0 : scheme_end + 3);
+  std::string base = path_start == std::string::npos ? url + "/" : url;
+  std::string query;
+  const auto q = base.find('?');
+  if (q != std::string::npos) { query = base.substr(q + 1); base.erase(q); }
+  std::string kept;
+  size_t start = 0;
+  while (start <= query.size() && !query.empty()) {
+    size_t end = query.find('&', start);
+    if (end == std::string::npos) end = query.size();
+    const auto pair = query.substr(start, end - start);
+    if (!pair.empty() && pair.substr(0, pair.find('=')) != "token") {
+      if (!kept.empty()) kept.push_back('&');
+      kept += pair;
+    }
+    start = end + 1;
+  }
+  return base + "?" + (kept.empty() ? "" : kept + "&") + "token=" + encoded;
+}
+
 // Accept a host, host/path, or secure URL. Never downgrade signaling TLS.
 inline std::optional<SignalServerAddress> ParseSignalServerAddress(
     std::string_view input) {
