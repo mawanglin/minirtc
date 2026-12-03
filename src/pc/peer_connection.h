@@ -205,6 +205,8 @@ class PeerConnection {
 
  private:
   std::string uri_ = "";
+  // Signaling URL without the access token; used as the announcement cache scope.
+  std::string signal_endpoint_ = "";
   std::string access_token_;
   std::string cfg_signal_server_ip_;
   std::string cfg_signal_server_port_;

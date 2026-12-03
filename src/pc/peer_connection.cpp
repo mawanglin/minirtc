@@ -297,7 +297,8 @@ int PeerConnection::Init(PeerConnectionParams params) {
     LOG_ERROR("Invalid signaling server port");
     return -1;
   }
-  uri_ = WithAccessToken(address->Url(signal_server_port_), access_token_);
+  signal_endpoint_ = address->Url(signal_server_port_);
+  uri_ = WithAccessToken(signal_endpoint_, access_token_);
 
   legacy_turn_config_.reset();
   per_connection_ice_config_ = false;
@@ -526,7 +527,7 @@ int PeerConnection::Login() {
   json message = on_signal_exchange_
       ? json{{"type", "login"}, {"user_id", user_id_with_pwd_}}
       : reconnect_login_.Request(user_id_with_pwd_, now);
-  if (announcements_) announcements_->PrepareLogin(message, uri_, user_id_);
+  if (announcements_) announcements_->PrepareLogin(message, signal_endpoint_, user_id_);
   message["join_delivery_version"] = 1;
   message["heartbeat_version"] = 1;
 #if defined(__ANDROID__) || defined(__OHOS__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
@@ -1324,7 +1325,7 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
           password = "";
         }
 
-        if (announcements_) announcements_->LoggedIn(j, uri_, user_id_);
+        if (announcements_) announcements_->LoggedIn(j, signal_endpoint_, user_id_);
         if (!on_signal_exchange_) reconnect_login_.Accepted(j, user_id_with_pwd_,
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count());
